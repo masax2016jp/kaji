@@ -1,0 +1,923 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Trophy, 
+  Trash2, 
+  Utensils, 
+  Shirt, 
+  Sparkles, 
+  ShoppingBag, 
+  Gift, 
+  History, 
+  User, 
+  Swords, 
+  TrendingUp,
+  Award,
+  Zap,
+  Ticket,
+  Settings,
+  Plus,
+  X,
+  Briefcase,
+  CheckCircle,
+  Clock,
+  Box
+} from 'lucide-react';
+
+// --- 初期データ定義 ---
+
+const INITIAL_USERS = [
+  { id: 1, name: 'パパ', color: 'bg-blue-500', points: 0, avatar: '👨', inventory: [] },
+  { id: 2, name: 'ママ', color: 'bg-pink-500', points: 0, avatar: '👩', inventory: [] },
+  { id: 3, name: 'こども', color: 'bg-green-500', points: 0, avatar: '🧒', inventory: [] },
+];
+
+const INITIAL_TASKS = [
+  { id: 1, name: 'お皿洗い', points: 100, iconType: 'kitchen' },
+  { id: 2, name: 'ゴミ出し', points: 50, iconType: 'trash' },
+  { id: 3, name: '洗濯物たたみ', points: 80, iconType: 'laundry' },
+  { id: 4, name: 'お風呂掃除', points: 120, iconType: 'cleaning' },
+  { id: 5, name: '買い物', points: 150, iconType: 'shopping' },
+  { id: 6, name: '部屋の片付け', points: 60, iconType: 'tidy' },
+];
+
+const INITIAL_REWARDS = [
+  { id: 1, name: '肩たたき券', cost: 300, iconName: 'zap' },
+  { id: 2, name: 'おやつリクエスト', cost: 500, iconName: 'gift' },
+  { id: 3, name: 'ゲーム30分延長', cost: 800, iconName: 'ticket' },
+  { id: 4, name: '週末ランチ選択権', cost: 2000, iconName: 'award' },
+];
+
+// --- ストレージヘルパー関数 ---
+const STORAGE_KEYS = {
+  USERS: 'housework_app_users',
+  TASKS: 'housework_app_tasks',
+  SHOP: 'housework_app_shop',
+  HISTORY: 'housework_app_history'
+};
+
+const loadState = (key, defaultValue) => {
+  if (typeof window === 'undefined') return defaultValue;
+  try {
+    const saved = localStorage.getItem(key);
+    return saved ? JSON.parse(saved) : defaultValue;
+  } catch (e) {
+    console.error('Failed to load from storage', e);
+    return defaultValue;
+  }
+};
+
+// アイコン用の代替コンポーネント
+function Archive({ size }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect width="20" height="5" x="2" y="3" rx="1" />
+      <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
+      <path d="M10 12h4" />
+    </svg>
+  );
+}
+
+// 報酬用アイコンマッピング
+const REWARD_ICON_MAP = {
+  zap: <Zap size={20} />,
+  gift: <Gift size={20} />,
+  ticket: <Ticket size={20} />,
+  award: <Award size={20} />,
+  star: <Sparkles size={20} />,
+  default: <Gift size={20} />
+};
+
+// タスク用アイコン定義とヘルパー
+const TASK_ICONS = {
+  kitchen: { icon: <Utensils size={20} />, color: 'bg-orange-100 text-orange-500', label: '料理・食事' },
+  trash: { icon: <Trash2 size={20} />, color: 'bg-gray-100 text-gray-500', label: 'ゴミ捨て' },
+  laundry: { icon: <Shirt size={20} />, color: 'bg-blue-100 text-blue-500', label: '洗濯' },
+  cleaning: { icon: <Sparkles size={20} />, color: 'bg-purple-100 text-purple-500', label: '掃除' },
+  shopping: { icon: <ShoppingBag size={20} />, color: 'bg-green-100 text-green-500', label: '買い物' },
+  tidy: { icon: <Archive size={20} />, color: 'bg-yellow-100 text-yellow-600', label: '片付け' },
+  default: { icon: <Box size={20} />, color: 'bg-slate-100 text-slate-500', label: 'その他' }
+};
+
+const getTaskIconData = (type) => TASK_ICONS[type] || TASK_ICONS.default;
+
+
+// --- メインコンポーネント ---
+
+export default function HouseworkBattleApp() {
+  // ローカルストレージから初期値を読み込み
+  const [users, setUsers] = useState(() => loadState(STORAGE_KEYS.USERS, INITIAL_USERS));
+  const [tasks, setTasks] = useState(() => loadState(STORAGE_KEYS.TASKS, INITIAL_TASKS));
+  const [shopItems, setShopItems] = useState(() => loadState(STORAGE_KEYS.SHOP, INITIAL_REWARDS));
+  const [history, setHistory] = useState(() => loadState(STORAGE_KEYS.HISTORY, []));
+  
+  const [currentUserIdx, setCurrentUserIdx] = useState(0);
+  const [activeTab, setActiveTab] = useState('quests');
+  const [notification, setNotification] = useState(null);
+  
+  // モーダル制御
+  const [itemToUse, setItemToUse] = useState(null); // 使用確認用アイテム
+
+  // 設定モード関連state
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('users'); // users, tasks, shop
+  const [editingUsers, setEditingUsers] = useState([]);
+  const [editingTasks, setEditingTasks] = useState([]);
+  const [editingShopItems, setEditingShopItems] = useState([]);
+
+  // 現在のユーザーデータを安全に取得
+  const currentUser = users[currentUserIdx] || users[0];
+
+  // --- データの整合性チェック（マイグレーション） ---
+  useEffect(() => {
+    // 古いデータ形式（inventoryがない等）を修正して保存し直す
+    const sanitizedUsers = users.map(user => ({
+      ...user,
+      inventory: Array.isArray(user.inventory) ? user.inventory : [],
+      points: typeof user.points === 'number' ? user.points : 0
+    }));
+
+    // 差分がある場合のみ更新（無限ループ防止）
+    if (JSON.stringify(sanitizedUsers) !== JSON.stringify(users)) {
+      console.log('Migrating user data format...');
+      setUsers(sanitizedUsers);
+    }
+  }, []); // 初回マウント時のみ実行
+
+  // --- データの自動保存 (useEffect) ---
+  // データが変更されるたびにLocalStorageに書き込む
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+  }, [users]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(tasks));
+  }, [tasks]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.SHOP, JSON.stringify(shopItems));
+  }, [shopItems]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(history));
+  }, [history]);
+
+
+  // 通知表示ロジック
+  const showNotification = (message, type = 'success') => {
+    setNotification({ message, type });
+    setTimeout(() => setNotification(null), 3000);
+  };
+
+  // タスク完了処理
+  const handleCompleteTask = (task) => {
+    const updatedUsers = [...users];
+    // 安全にポイント加算
+    if (!updatedUsers[currentUserIdx].points) updatedUsers[currentUserIdx].points = 0;
+    updatedUsers[currentUserIdx].points += task.points;
+    setUsers(updatedUsers);
+
+    const newHistoryItem = {
+      id: Date.now(),
+      userId: currentUser.id,
+      userName: currentUser.name,
+      userAvatar: currentUser.avatar,
+      action: `クエスト完了: ${task.name}`,
+      points: `+${task.points}`,
+      timestamp: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+      type: 'gain'
+    };
+    setHistory([newHistoryItem, ...history]);
+    showNotification(`${task.points}pt ゲット！`, 'success');
+  };
+
+  // 報酬交換処理（購入）
+  const handleRedeemReward = (reward) => {
+    if (currentUser.points < reward.cost) {
+      showNotification('ポイントが足りません！', 'error');
+      return;
+    }
+
+    const updatedUsers = [...users];
+    updatedUsers[currentUserIdx].points -= reward.cost;
+    
+    // インベントリに追加
+    const newItem = {
+      uniqueId: Date.now(), // ユニークID
+      rewardId: reward.id,
+      name: reward.name,
+      iconName: reward.iconName,
+      cost: reward.cost,
+      obtainedAt: new Date().toLocaleDateString('ja-JP'),
+      isUsed: false,
+      usedAt: null
+    };
+    
+    // inventoryがない場合の安全策
+    const currentInventory = updatedUsers[currentUserIdx].inventory || [];
+    updatedUsers[currentUserIdx].inventory = [newItem, ...currentInventory];
+    setUsers(updatedUsers);
+
+    const newHistoryItem = {
+      id: Date.now() + 1, // timestamp衝突回避
+      userId: currentUser.id,
+      userName: currentUser.name,
+      userAvatar: currentUser.avatar,
+      action: `報酬交換: ${reward.name}`,
+      points: `-${reward.cost}`,
+      timestamp: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+      type: 'spend'
+    };
+    setHistory([newHistoryItem, ...history]);
+    showNotification(`${reward.name} を手に入れました！`, 'success');
+  };
+
+  // アイテム使用確認開始
+  const confirmUseItem = (item) => {
+    setItemToUse(item);
+  };
+
+  // アイテム使用実行
+  const executeUseItem = () => {
+    if (!itemToUse) return;
+
+    const updatedUsers = [...users];
+    const userInventory = updatedUsers[currentUserIdx].inventory;
+    const itemIndex = userInventory.findIndex(item => item.uniqueId === itemToUse.uniqueId);
+    
+    if (itemIndex > -1) {
+      userInventory[itemIndex].isUsed = true;
+      userInventory[itemIndex].usedAt = new Date().toLocaleString('ja-JP', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+      setUsers(updatedUsers);
+      showNotification('アイテムを使用しました！', 'success');
+    }
+    setItemToUse(null);
+  };
+
+  // 設定画面を開く
+  const openSettings = () => {
+    setEditingUsers(JSON.parse(JSON.stringify(users))); 
+    setEditingTasks(JSON.parse(JSON.stringify(tasks)));
+    setEditingShopItems(JSON.parse(JSON.stringify(shopItems))); 
+    setSettingsTab('users');
+    setIsSettingsOpen(true);
+  };
+
+  // 設定保存
+  const saveSettings = () => {
+    setUsers(editingUsers);
+    setTasks(editingTasks);
+    setShopItems(editingShopItems);
+    setIsSettingsOpen(false);
+    showNotification('設定を保存しました', 'success');
+    if (currentUserIdx >= editingUsers.length) {
+      setCurrentUserIdx(0);
+    }
+  };
+
+  // 全データのリセット（設定画面用）
+  const resetAllData = () => {
+    if (!window.confirm('本当に全てのデータを初期化しますか？\n獲得したポイントや履歴もすべて消去されます。')) {
+      return;
+    }
+    // ローカルストレージをクリア
+    localStorage.removeItem(STORAGE_KEYS.USERS);
+    localStorage.removeItem(STORAGE_KEYS.TASKS);
+    localStorage.removeItem(STORAGE_KEYS.SHOP);
+    localStorage.removeItem(STORAGE_KEYS.HISTORY);
+
+    setUsers(INITIAL_USERS);
+    setTasks(INITIAL_TASKS);
+    setShopItems(INITIAL_REWARDS);
+    setHistory([]);
+    
+    // 編集用データもリセット
+    setEditingUsers(JSON.parse(JSON.stringify(INITIAL_USERS)));
+    setEditingTasks(JSON.parse(JSON.stringify(INITIAL_TASKS)));
+    setEditingShopItems(JSON.parse(JSON.stringify(INITIAL_REWARDS)));
+    
+    showNotification('データを初期化しました', 'success');
+  };
+
+  // --- 設定編集用ヘルパー関数 ---
+  
+  // ユーザー関連
+  const addUser = () => {
+    const newId = Math.max(...editingUsers.map(u => u.id), 0) + 1;
+    setEditingUsers([...editingUsers, { id: newId, name: '新しいメンバー', color: 'bg-gray-500', points: 0, avatar: '🙂', inventory: [] }]);
+  };
+  const removeUser = (idx) => {
+    if (editingUsers.length <= 1) { alert('最低1人のユーザーが必要です'); return; }
+    const newUsers = [...editingUsers]; newUsers.splice(idx, 1); setEditingUsers(newUsers);
+  };
+  const updateUser = (idx, field, value) => {
+    const newUsers = [...editingUsers]; newUsers[idx][field] = value; setEditingUsers(newUsers);
+  };
+
+  // タスク関連
+  const addTask = () => {
+    const newId = Math.max(...editingTasks.map(t => t.id), 0) + 1;
+    setEditingTasks([...editingTasks, { id: newId, name: '新しいクエスト', points: 50, iconType: 'default' }]);
+  };
+  const removeTask = (idx) => {
+    const newTasks = [...editingTasks]; newTasks.splice(idx, 1); setEditingTasks(newTasks);
+  };
+  const updateTask = (idx, field, value) => {
+    const newTasks = [...editingTasks]; newTasks[idx][field] = value; setEditingTasks(newTasks);
+  };
+
+  // ショップアイテム関連
+  const addShopItem = () => {
+    const newId = Math.max(...editingShopItems.map(i => i.id), 0) + 1;
+    setEditingShopItems([...editingShopItems, { id: newId, name: '新しいご褒美', cost: 100, iconName: 'star' }]);
+  };
+  const removeShopItem = (idx) => {
+    const newItems = [...editingShopItems]; newItems.splice(idx, 1); setEditingShopItems(newItems);
+  };
+  const updateShopItem = (idx, field, value) => {
+    const newItems = [...editingShopItems]; newItems[idx][field] = value; setEditingShopItems(newItems);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-800 pb-24 md:pb-0">
+      
+      {/* --- ヘッダー --- */}
+      <header className="bg-gradient-to-r from-indigo-600 to-purple-600 text-white p-4 shadow-lg sticky top-0 z-10">
+        <div className="max-w-md mx-auto flex flex-col gap-4">
+          <div className="flex justify-between items-center">
+            <h1 className="text-xl font-bold flex items-center gap-2">
+              <Swords size={24} /> カジ取り合戦
+            </h1>
+            <button 
+              onClick={openSettings}
+              className="p-2 bg-white/20 rounded-full hover:bg-white/30 transition-colors"
+            >
+              <Settings size={20} />
+            </button>
+          </div>
+          
+          <div className="flex items-center justify-between">
+            <div className="bg-white/20 px-3 py-1 rounded-full text-sm font-bold backdrop-blur-sm">
+              現在の戦士: {currentUser?.avatar} {currentUser?.name}
+            </div>
+          </div>
+          
+          {/* ユーザースイッチャー */}
+          <div className="flex justify-between bg-black/10 p-1 rounded-xl overflow-x-auto">
+            {users.map((user, idx) => (
+              <button
+                key={user.id}
+                onClick={() => setCurrentUserIdx(idx)}
+                className={`flex-1 min-w-[60px] flex flex-col items-center py-2 rounded-lg transition-all duration-200 ${
+                  currentUserIdx === idx 
+                    ? 'bg-white text-indigo-700 shadow-md transform scale-105' 
+                    : 'text-white/70 hover:bg-white/10'
+                }`}
+              >
+                <span className="text-2xl mb-1">{user.avatar}</span>
+                <span className="text-[10px] font-bold truncate w-full text-center px-1">{user.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      {/* --- メインコンテンツエリア --- */}
+      <main className="max-w-md mx-auto p-4 space-y-6">
+
+        {/* 自分のステータスカード (設定中は隠す) */}
+        {!isSettingsOpen && (
+          <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-100 flex justify-between items-center">
+            <div>
+              <p className="text-sm text-slate-500 font-medium">現在の所持ポイント</p>
+              <p className="text-4xl font-black text-indigo-600 tracking-tight">
+                {currentUser?.points.toLocaleString()} <span className="text-base text-slate-400 font-normal">pt</span>
+              </p>
+            </div>
+            <div className="h-12 w-12 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600">
+              <Trophy size={24} />
+            </div>
+          </div>
+        )}
+
+        {/* 通知エリア */}
+        {notification && (
+          <div className={`fixed top-24 left-1/2 transform -translate-x-1/2 px-6 py-3 rounded-full shadow-xl z-50 text-white font-bold animate-bounce whitespace-nowrap ${
+            notification.type === 'error' ? 'bg-red-500' : 'bg-yellow-500'
+          }`}>
+            {notification.message}
+          </div>
+        )}
+
+        {/* --- タブコンテンツ --- */}
+        
+        {/* 1. クエストボード */}
+        {activeTab === 'quests' && (
+          <div className="space-y-4 animate-fadeIn">
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-lg font-bold flex items-center gap-2">
+                <Sparkles className="text-yellow-500" /> 本日のクエスト
+              </h2>
+              <span className="text-xs bg-slate-200 px-2 py-1 rounded text-slate-600">タップして完了</span>
+            </div>
+            <div className="grid grid-cols-1 gap-3">
+              {tasks.map((task) => {
+                const iconData = getTaskIconData(task.iconType);
+                return (
+                  <button
+                    key={task.id}
+                    onClick={() => handleCompleteTask(task)}
+                    className="group flex items-center justify-between bg-white p-4 rounded-xl shadow-sm border border-slate-200 hover:border-indigo-400 hover:shadow-md transition-all active:scale-95 text-left"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className={`p-3 rounded-full ${iconData.color}`}>
+                        {iconData.icon}
+                      </div>
+                      <div>
+                        <h3 className="font-bold text-slate-700 group-hover:text-indigo-600 transition-colors">{task.name}</h3>
+                      </div>
+                    </div>
+                    <div className="bg-slate-50 px-3 py-1 rounded-lg border border-slate-100 font-bold text-indigo-600">
+                      +{task.points} pt
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 2. バトル状況 */}
+        {activeTab === 'battle' && (
+          <div className="space-y-6 animate-fadeIn">
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <TrendingUp className="text-red-500" /> 貢献度ランキング
+            </h2>
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100 space-y-6">
+              {[...users].sort((a, b) => b.points - a.points).map((user, index) => (
+                <div key={user.id} className="relative">
+                  <div className="flex justify-between items-end mb-2">
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xl font-bold ${index === 0 ? 'text-yellow-500' : 'text-slate-400'}`}>
+                        {index + 1}位
+                      </span>
+                      <span className="text-2xl">{user.avatar}</span>
+                      <span className="font-bold text-slate-700">{user.name}</span>
+                    </div>
+                    <span className="font-bold text-slate-600">{user.points} pt</span>
+                  </div>
+                  <div className="w-full bg-slate-100 rounded-full h-4 overflow-hidden">
+                    <div 
+                      className={`${user.color} h-full rounded-full transition-all duration-1000 ease-out`}
+                      style={{ width: `${Math.min((user.points / (Math.max(...users.map(u => u.points)) || 1)) * 100, 100)}%` }}
+                    />
+                  </div>
+                  {index === 0 && user.points > 0 && (
+                    <div className="absolute -top-3 -right-2 text-yellow-500 animate-pulse">
+                      <Trophy size={20} fill="currentColor" />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 3. ご褒美ショップ */}
+        {activeTab === 'shop' && (
+          <div className="space-y-4 animate-fadeIn">
+            <div className="flex justify-between items-center">
+               <h2 className="text-lg font-bold flex items-center gap-2">
+                <Gift className="text-pink-500" /> ご褒美ショップ
+              </h2>
+              <span className="text-xs text-slate-400">タップして交換</span>
+            </div>
+           
+            <div className="grid grid-cols-2 gap-3">
+              {shopItems.map((reward) => (
+                <div 
+                  key={reward.id} 
+                  className={`bg-white p-4 rounded-xl shadow-sm border text-center flex flex-col items-center justify-between gap-3 transition-all ${
+                    currentUser.points >= reward.cost 
+                      ? 'border-slate-200 hover:border-pink-400 cursor-pointer' 
+                      : 'border-slate-100 opacity-60 grayscale cursor-not-allowed'
+                  }`}
+                  onClick={() => currentUser.points >= reward.cost && handleRedeemReward(reward)}
+                >
+                  <div className="h-12 w-12 bg-pink-50 rounded-full flex items-center justify-center text-pink-500 mb-1">
+                    {REWARD_ICON_MAP[reward.iconName] || REWARD_ICON_MAP.default}
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-slate-700 text-sm mb-1">{reward.name}</h3>
+                    <div className="inline-block bg-pink-100 text-pink-600 px-2 py-0.5 rounded text-xs font-bold">
+                      {reward.cost} pt
+                    </div>
+                  </div>
+                  <button 
+                    disabled={currentUser.points < reward.cost}
+                    className={`w-full py-2 rounded-lg text-xs font-bold ${
+                      currentUser.points >= reward.cost
+                        ? 'bg-pink-500 text-white hover:bg-pink-600 shadow-md shadow-pink-200'
+                        : 'bg-slate-200 text-slate-400'
+                    }`}
+                  >
+                    交換する
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 4. 持ち物 (インベントリ) */}
+        {activeTab === 'inventory' && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <Briefcase className="text-indigo-500" /> {currentUser.name}の持ち物
+            </h2>
+            
+            <div className="space-y-3">
+              {(!currentUser.inventory || currentUser.inventory.length === 0) ? (
+                <div className="text-center py-10 bg-white rounded-xl border border-dashed border-slate-300">
+                  <p className="text-slate-400 mb-2">まだ何も持っていません</p>
+                  <button onClick={() => setActiveTab('shop')} className="text-indigo-500 font-bold text-sm underline">
+                    ショップへ行く
+                  </button>
+                </div>
+              ) : (
+                currentUser.inventory.map((item) => (
+                  <div 
+                    key={item.uniqueId} 
+                    className={`relative bg-white p-4 rounded-xl shadow-sm border overflow-hidden transition-all ${
+                      item.isUsed ? 'border-slate-100 bg-slate-50' : 'border-indigo-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between relative z-10">
+                      <div className="flex items-center gap-4">
+                        <div className={`p-3 rounded-full ${item.isUsed ? 'bg-slate-200 text-slate-400' : 'bg-indigo-50 text-indigo-500'}`}>
+                          {REWARD_ICON_MAP[item.iconName] || REWARD_ICON_MAP.default}
+                        </div>
+                        <div>
+                          <h3 className={`font-bold ${item.isUsed ? 'text-slate-500 line-through' : 'text-slate-700'}`}>
+                            {item.name}
+                          </h3>
+                          {item.isUsed ? (
+                            <p className="text-xs text-red-500 font-bold flex items-center gap-1">
+                              <Clock size={12} /> 使用: {item.usedAt}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-slate-400">入手: {item.obtainedAt}</p>
+                          )}
+                        </div>
+                      </div>
+                      
+                      {!item.isUsed && (
+                        <button
+                          onClick={() => confirmUseItem(item)}
+                          className="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-indigo-700"
+                        >
+                          使う
+                        </button>
+                      )}
+                    </div>
+
+                    {/* 使用済みスタンプ演出 */}
+                    {item.isUsed && (
+                      <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-0 pointer-events-none">
+                         <div className="border-4 border-red-500 text-red-500 rounded-full w-32 h-32 flex items-center justify-center transform -rotate-12 opacity-30 animate-pulse">
+                           <div className="text-center">
+                             <span className="block text-4xl font-black tracking-widest">済</span>
+                             <span className="text-xs font-bold tracking-widest uppercase mt-1">USED</span>
+                           </div>
+                         </div>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 5. 活動ログ */}
+        {activeTab === 'history' && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <History className="text-slate-500" /> 活動ログ
+            </h2>
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 divide-y divide-slate-100 max-h-[60vh] overflow-y-auto">
+              {history.length === 0 ? (
+                <div className="p-8 text-center text-slate-400">
+                  <p>まだ履歴がありません。<br/>クエストを完了しましょう！</p>
+                </div>
+              ) : (
+                history.map((item) => (
+                  <div key={item.id} className="p-4 flex items-center gap-3">
+                    <div className="text-2xl">{item.userAvatar}</div>
+                    <div className="flex-1">
+                      <p className="text-sm font-bold text-slate-700">
+                        {item.userName}が<span className={item.type === 'gain' ? 'text-indigo-600' : 'text-pink-600'}>{item.action}</span>
+                      </p>
+                      <p className="text-xs text-slate-400">{item.timestamp}</p>
+                    </div>
+                    <div className={`font-bold ${item.type === 'gain' ? 'text-green-500' : 'text-red-500'}`}>
+                      {item.points}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+      </main>
+
+      {/* --- アイテム使用確認モーダル --- */}
+      {itemToUse && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden p-6 text-center space-y-4">
+            <div className="w-16 h-16 bg-indigo-50 rounded-full flex items-center justify-center mx-auto text-indigo-500">
+               {REWARD_ICON_MAP[itemToUse.iconName] || REWARD_ICON_MAP.default}
+            </div>
+            <div>
+              <h3 className="text-xl font-bold text-slate-800">{itemToUse.name}</h3>
+              <p className="text-slate-500 mt-2">このアイテムを使用しますか？<br/>使用すると「済」マークがつきます。</p>
+            </div>
+            <div className="flex gap-3 mt-4">
+              <button 
+                onClick={() => setItemToUse(null)}
+                className="flex-1 py-3 rounded-xl font-bold text-slate-500 bg-slate-100 hover:bg-slate-200"
+              >
+                キャンセル
+              </button>
+              <button 
+                onClick={executeUseItem}
+                className="flex-1 py-3 rounded-xl font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-lg shadow-indigo-200"
+              >
+                使用する
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* --- 設定モーダル --- */}
+      {isSettingsOpen && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl h-[80vh] flex flex-col">
+            <div className="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-50 rounded-t-2xl">
+              <h2 className="font-bold text-lg flex items-center gap-2">
+                <Settings className="text-slate-500" /> 設定
+              </h2>
+              <button onClick={() => setIsSettingsOpen(false)} className="p-1 hover:bg-slate-200 rounded-full">
+                <X size={24} className="text-slate-500" />
+              </button>
+            </div>
+            
+            {/* 設定タブ */}
+            <div className="flex border-b border-slate-200">
+              <button 
+                onClick={() => setSettingsTab('users')}
+                className={`flex-1 py-3 text-sm font-bold ${settingsTab === 'users' ? 'text-indigo-600 border-b-2 border-indigo-600' : 'text-slate-400'}`}
+              >
+                家族
+              </button>
+              <button 
+                onClick={() => setSettingsTab('tasks')}
+                className={`flex-1 py-3 text-sm font-bold ${settingsTab === 'tasks' ? 'text-indigo-600 border-b-2 border-indigo-600' : 'text-slate-400'}`}
+              >
+                クエスト
+              </button>
+              <button 
+                onClick={() => setSettingsTab('shop')}
+                className={`flex-1 py-3 text-sm font-bold ${settingsTab === 'shop' ? 'text-indigo-600 border-b-2 border-indigo-600' : 'text-slate-400'}`}
+              >
+                ショップ
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 space-y-4 flex-1">
+              
+              {/* 1. ユーザー編集 */}
+              {settingsTab === 'users' && (
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center">
+                    <p className="text-sm text-slate-500">参加するメンバーを設定します</p>
+                    <button onClick={addUser} className="text-indigo-600 text-sm font-bold flex items-center gap-1 bg-indigo-50 px-3 py-1.5 rounded-full">
+                      <Plus size={16} /> 追加
+                    </button>
+                  </div>
+                  {editingUsers.map((user, idx) => (
+                    <div key={idx} className="flex gap-2 items-center bg-slate-50 p-2 rounded-lg border border-slate-200">
+                      <input 
+                        type="text" 
+                        value={user.avatar} 
+                        onChange={(e) => updateUser(idx, 'avatar', e.target.value)}
+                        className="w-10 text-center text-xl bg-white border border-slate-300 rounded p-2"
+                        placeholder="絵"
+                      />
+                      <input 
+                        type="text" 
+                        value={user.name} 
+                        onChange={(e) => updateUser(idx, 'name', e.target.value)}
+                        className="flex-1 bg-white border border-slate-300 rounded p-2 text-sm font-bold text-slate-700"
+                        placeholder="名前"
+                      />
+                      <button onClick={() => removeUser(idx)} className="text-red-400 hover:text-red-600 p-2">
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 2. クエスト編集 */}
+              {settingsTab === 'tasks' && (
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center">
+                    <p className="text-sm text-slate-500">家事の内容とポイントを設定します</p>
+                    <button onClick={addTask} className="text-indigo-600 text-sm font-bold flex items-center gap-1 bg-indigo-50 px-3 py-1.5 rounded-full">
+                      <Plus size={16} /> 追加
+                    </button>
+                  </div>
+                  {editingTasks.map((task, idx) => (
+                    <div key={idx} className="flex gap-2 items-center bg-slate-50 p-2 rounded-lg border border-slate-200">
+                      <div className="flex-1 grid grid-cols-6 gap-2">
+                        <input 
+                          type="text" 
+                          value={task.name} 
+                          onChange={(e) => updateTask(idx, 'name', e.target.value)}
+                          className="col-span-3 bg-white border border-slate-300 rounded p-2 text-sm font-bold text-slate-700"
+                          placeholder="タスク名"
+                        />
+                         <div className="col-span-2 relative">
+                           <select
+                              value={task.iconType}
+                              onChange={(e) => updateTask(idx, 'iconType', e.target.value)}
+                              className="w-full bg-white border border-slate-300 rounded p-2 text-xs appearance-none"
+                           >
+                             {Object.keys(TASK_ICONS).map(key => (
+                               <option key={key} value={key}>{TASK_ICONS[key].label}</option>
+                             ))}
+                           </select>
+                         </div>
+                        <div className="col-span-1 relative">
+                          <input 
+                            type="number" 
+                            value={task.points} 
+                            onChange={(e) => updateTask(idx, 'points', parseInt(e.target.value) || 0)}
+                            className="w-full bg-white border border-slate-300 rounded p-2 text-sm text-right px-1"
+                          />
+                        </div>
+                      </div>
+                      <button onClick={() => removeTask(idx)} className="text-red-400 hover:text-red-600 p-2">
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 3. アイテム編集 */}
+              {settingsTab === 'shop' && (
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center">
+                    <p className="text-sm text-slate-500">ご褒美アイテムを設定します</p>
+                    <button onClick={addShopItem} className="text-pink-600 text-sm font-bold flex items-center gap-1 bg-pink-50 px-3 py-1.5 rounded-full">
+                      <Plus size={16} /> 追加
+                    </button>
+                  </div>
+                  {editingShopItems.map((item, idx) => (
+                    <div key={idx} className="flex gap-2 items-center bg-slate-50 p-2 rounded-lg border border-slate-200">
+                      <div className="flex-1 grid grid-cols-3 gap-2">
+                        <input 
+                          type="text" 
+                          value={item.name} 
+                          onChange={(e) => updateShopItem(idx, 'name', e.target.value)}
+                          className="col-span-2 bg-white border border-slate-300 rounded p-2 text-sm font-bold text-slate-700"
+                          placeholder="アイテム名"
+                        />
+                        <div className="flex items-center relative">
+                          <input 
+                            type="number" 
+                            value={item.cost} 
+                            onChange={(e) => updateShopItem(idx, 'cost', parseInt(e.target.value) || 0)}
+                            className="w-full bg-white border border-slate-300 rounded p-2 text-sm text-right pr-6"
+                            placeholder="pt"
+                          />
+                          <span className="absolute right-2 text-xs text-slate-400">pt</span>
+                        </div>
+                      </div>
+                      <button onClick={() => removeShopItem(idx)} className="text-red-400 hover:text-red-600 p-2">
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-200 bg-slate-50 rounded-b-2xl flex flex-col gap-3">
+              <button 
+                onClick={saveSettings}
+                className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl shadow hover:bg-indigo-700 transition-colors"
+              >
+                設定を保存して閉じる
+              </button>
+              
+              <button 
+                onClick={resetAllData}
+                className="w-full text-red-500 text-xs font-bold py-2 hover:bg-red-50 rounded-lg transition-colors"
+              >
+                全てのデータを初期化する
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* --- モバイルナビゲーション (ボトムバー) --- */}
+      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-2 py-2 pb-safe z-40 md:hidden">
+        <div className="flex justify-between items-center max-w-md mx-auto">
+          <NavButton 
+            active={activeTab === 'quests'} 
+            onClick={() => setActiveTab('quests')} 
+            icon={<Sparkles size={18} />} 
+            label="クエスト" 
+          />
+          <NavButton 
+            active={activeTab === 'battle'} 
+            onClick={() => setActiveTab('battle')} 
+            icon={<TrendingUp size={18} />} 
+            label="バトル" 
+          />
+          <NavButton 
+            active={activeTab === 'shop'} 
+            onClick={() => setActiveTab('shop')} 
+            icon={<Gift size={18} />} 
+            label="ショップ" 
+          />
+          <NavButton 
+            active={activeTab === 'inventory'} 
+            onClick={() => setActiveTab('inventory')} 
+            icon={<Briefcase size={18} />} 
+            label="持ち物" 
+          />
+          <NavButton 
+            active={activeTab === 'history'} 
+            onClick={() => setActiveTab('history')} 
+            icon={<History size={18} />} 
+            label="ログ" 
+          />
+        </div>
+      </nav>
+
+      {/* デスクトップ用タブ */}
+      <div className="hidden md:flex justify-center gap-3 mb-10 flex-wrap">
+        <DesktopNavButton active={activeTab === 'quests'} onClick={() => setActiveTab('quests')} label="クエスト" />
+        <DesktopNavButton active={activeTab === 'battle'} onClick={() => setActiveTab('battle')} label="バトル状況" />
+        <DesktopNavButton active={activeTab === 'shop'} onClick={() => setActiveTab('shop')} label="ご褒美ショップ" />
+        <DesktopNavButton active={activeTab === 'inventory'} onClick={() => setActiveTab('inventory')} label="持ち物" />
+        <DesktopNavButton active={activeTab === 'history'} onClick={() => setActiveTab('history')} label="活動ログ" />
+      </div>
+
+    </div>
+  );
+}
+
+// ナビゲーションボタンコンポーネント
+function NavButton({ active, onClick, icon, label }) {
+  return (
+    <button 
+      onClick={onClick}
+      className={`flex flex-col items-center justify-center w-14 transition-colors ${
+        active ? 'text-indigo-600' : 'text-slate-400 hover:text-slate-600'
+      }`}
+    >
+      <div className={`mb-0.5 transition-transform ${active ? 'transform scale-110' : ''}`}>
+        {icon}
+      </div>
+      <span className="text-[9px] font-bold tracking-tight">{label}</span>
+    </button>
+  );
+}
+
+function DesktopNavButton({ active, onClick, label }) {
+  return (
+    <button 
+      onClick={onClick}
+      className={`px-5 py-2 rounded-full font-bold transition-all text-sm ${
+        active 
+        ? 'bg-indigo-600 text-white shadow-lg' 
+        : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
